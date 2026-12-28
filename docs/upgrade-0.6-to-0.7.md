@@ -182,6 +182,12 @@ Retry delays spread over a wider range: between half and one and a half times `2
 - Closures passed to `on_*_enqueue_with` return `Option<EnqueueRequest<_>>`. Wrap the existing result in `Some(...)`.
 - `#[derive(JobArgs)]` rejects unknown `#[awa(...)]` keys.
 
+### Web UI
+
+- **`awa serve` on a public address needs an admin token.** With `--host 0.0.0.0` or any other address that isn't loopback, admin actions and callbacks are off until you set `AWA_ADMIN_TOKEN`, or pass `--allow-open-admin` because a proxy in front authenticates every request. The UI shows a banner while they are off. See [Deployable surfaces](security/deployable-surfaces.md#what-awa-serve-enforces).
+- With a token set, scripts that call the API send `Authorization: Bearer <token>`, and an HTTP health probe needs it too.
+- The API sends no CORS headers. A page served from another origin can no longer call it; put such a page behind the same origin, or call the API from a server.
+
 ### HTTP API
 
 - `GET /api/jobs`, `/api/jobs/count` and `/api/dlq` answer 400 to a query parameter they don't know. 0.6 ignored it.

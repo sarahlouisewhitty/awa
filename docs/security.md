@@ -13,7 +13,7 @@ Awa's security boundary has two parts: PostgreSQL privileges determine who can r
 ## Production baseline
 
 1. Use a non-login schema owner, a migration login, and a separate runtime login.
-2. Keep `awa serve` on an authenticated operator network. It is a database administration surface, not a public application endpoint.
+2. Keep `awa serve` on an authenticated operator network, behind an authenticating proxy or with `AWA_ADMIN_TOKEN` set. It is a database administration surface, not a public application endpoint. Without either, a server on a public address is [read-only](security/deployable-surfaces.md#what-awa-serve-enforces).
 3. Put externally reachable callbacks on a callback-only listener or in your own application router; do not expose the admin router with them.
 4. Configure callback signatures unless an authenticating proxy or trusted network already provides the boundary.
 5. Use TLS, rotate secrets per environment, and avoid logging callback signatures.

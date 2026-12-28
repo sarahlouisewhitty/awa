@@ -159,6 +159,21 @@ enum Commands {
         /// instances, or public UI sessions against a writable DB.
         #[arg(long, env = "AWA_READ_ONLY")]
         read_only: bool,
+        /// Require this token on every request except callbacks.
+        ///
+        /// Clients send it as `Authorization: Bearer <token>`. A browser
+        /// asks for a user name and password: the token is the password,
+        /// and the user name is only written to the audit log. Use a long
+        /// random value, and TLS in front of the server.
+        #[arg(long, env = "AWA_ADMIN_TOKEN", hide_env_values = true)]
+        admin_token: Option<String>,
+        /// Allow admin actions on a public address with no admin token.
+        ///
+        /// Without a token, a server bound to anything but a loopback
+        /// address starts read-only. Pass this when something in front of
+        /// the server authenticates every request.
+        #[arg(long, env = "AWA_ALLOW_OPEN_ADMIN")]
+        allow_open_admin: bool,
         /// Human-readable name identifying this instance/database.
         ///
         /// The UI is single-backend by design — run one `awa serve` per
@@ -442,6 +457,55 @@ fn confirm_production(
 /// Validate an instance accent color: '#' followed by 3, 4, 6, or 8 hex
 /// digits. Rejecting anything else keeps arbitrary strings out of the UI's
 /// inline styles.
+/// How `awa serve` treats admin requests (#343).
+struct ServePosture {
+    read_only_mode: awa_ui::state::ReadOnlyMode,
+    access: awa_ui::AdminAccess,
+    /// Read-only because the address is public and nothing authenticates.
+    closed_by_default: bool,
+    /// Admin actions on a public address with no token, by request.
+    open_admin: bool,
+}
+
+/// Whether only this machine can reach `host`. A name other than
+/// `localhost` may resolve anywhere, so it counts as public.
+fn is_loopback_host(host: &str) -> bool {
+    let host = host.trim_start_matches('[').trim_end_matches(']');
+    host.eq_ignore_ascii_case("localhost")
+        || host
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|addr| addr.is_loopback())
+}
+
+/// A server on a public address with no admin token is read-only unless the
+/// operator opts out. A loopback server keeps admin actions on.
+fn serve_posture(
+    host: &str,
+    read_only: bool,
+    admin_token: Option<&str>,
+    allow_open_admin: bool,
+) -> Result<ServePosture, awa_ui::EmptyAdminToken> {
+    let mut access = awa_ui::AdminAccess::default();
+    if let Some(token) = admin_token {
+        access = access.with_token(token)?;
+    }
+    let exposed = !is_loopback_host(host) && admin_token.is_none();
+    let closed_by_default = exposed && !allow_open_admin && !read_only;
+    if closed_by_default {
+        access = access.read_only_for_unauthenticated_public_bind();
+    }
+    Ok(ServePosture {
+        read_only_mode: if read_only || closed_by_default {
+            awa_ui::state::ReadOnlyMode::ReadOnly
+        } else {
+            awa_ui::state::ReadOnlyMode::Auto
+        },
+        access,
+        closed_by_default,
+        open_admin: exposed && allow_open_admin && !read_only,
+    })
+}
+
 fn parse_instance_color(color: &str) -> Result<String, String> {
     let trimmed = color.trim();
     let hex = trimmed.strip_prefix('#').ok_or_else(|| {
@@ -1423,10 +1487,14 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
             cache_ttl,
             callback_hmac_secret,
             read_only,
+            admin_token,
+            allow_open_admin,
             instance_name,
             instance_color,
             peer,
         } => {
+            let posture = serve_posture(&host, read_only, admin_token.as_deref(), allow_open_admin)
+                .map_err(|err| format!("invalid admin token: {err}"))?;
             // Validate identity flags before touching the database so a
             // typo'd color or peer spec fails fast.
             let instance = awa_ui::state::InstanceIdentity {
@@ -1462,23 +1530,33 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
                 .map(parse_callback_hmac_secret)
                 .transpose()
                 .map_err(|err| format!("invalid callback secret: {err}"))?;
-            let read_only_mode = if read_only {
-                awa_ui::state::ReadOnlyMode::ReadOnly
-            } else {
-                awa_ui::state::ReadOnlyMode::Auto
-            };
-            let app = awa_ui::router_with_identity(
+            let token_required = posture.access.requires_token();
+            let app = awa_ui::router_with_access(
                 pool,
                 cache_duration,
                 callback_hmac_secret,
-                read_only_mode,
+                posture.read_only_mode,
                 instance,
+                posture.access,
             )
             .await?;
             let addr = format!("{host}:{port}");
             let listener = tokio::net::TcpListener::bind(&addr).await?;
+            if posture.closed_by_default {
+                tracing::warn!(
+                    "{addr} is not a loopback address and no admin token is set, so admin \
+                     actions are off. Set AWA_ADMIN_TOKEN, or pass --allow-open-admin if \
+                     something in front of this server authenticates every request."
+                );
+            } else if posture.open_admin {
+                tracing::warn!(
+                    "admin actions are open to anyone who can reach {addr} (--allow-open-admin)"
+                );
+            }
             if read_only {
                 tracing::info!("AWA UI listening on http://{addr} (forced read-only)");
+            } else if token_required {
+                tracing::info!("AWA UI listening on http://{addr} (admin token required)");
             } else {
                 tracing::info!("AWA UI listening on http://{addr}");
             }
@@ -2681,6 +2759,37 @@ mod tests {
             Cli::try_parse_from(["awa", "dlq", "move", "--reason", "triage", "--all"]).is_ok(),
             "dlq move keeps --reason for the reason it records"
         );
+    }
+
+    #[test]
+    fn a_public_serve_without_a_token_is_read_only() {
+        use awa_ui::state::ReadOnlyMode;
+
+        for host in ["127.0.0.1", "localhost", "::1", "[::1]", "127.8.9.1"] {
+            let posture = serve_posture(host, false, None, false).unwrap();
+            assert_eq!(posture.read_only_mode, ReadOnlyMode::Auto, "{host}");
+            assert!(!posture.closed_by_default && !posture.open_admin, "{host}");
+        }
+        for host in ["0.0.0.0", "::", "10.0.0.5", "awa.internal"] {
+            let posture = serve_posture(host, false, None, false).unwrap();
+            assert_eq!(posture.read_only_mode, ReadOnlyMode::ReadOnly, "{host}");
+            assert!(posture.closed_by_default, "{host}");
+
+            let posture = serve_posture(host, false, Some("s3cret"), false).unwrap();
+            assert_eq!(posture.read_only_mode, ReadOnlyMode::Auto, "{host}");
+            assert!(posture.access.requires_token());
+            assert!(!posture.closed_by_default && !posture.open_admin, "{host}");
+
+            let posture = serve_posture(host, false, None, true).unwrap();
+            assert_eq!(posture.read_only_mode, ReadOnlyMode::Auto, "{host}");
+            assert!(posture.open_admin && !posture.closed_by_default, "{host}");
+
+            // An explicit --read-only needs no warning about either.
+            let posture = serve_posture(host, true, None, false).unwrap();
+            assert_eq!(posture.read_only_mode, ReadOnlyMode::ReadOnly, "{host}");
+            assert!(!posture.closed_by_default && !posture.open_admin, "{host}");
+        }
+        assert!(serve_posture("127.0.0.1", false, Some(""), false).is_err());
     }
 
     #[test]

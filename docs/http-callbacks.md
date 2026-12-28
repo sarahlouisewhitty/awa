@@ -37,8 +37,11 @@ The worker signs the callback ID before it calls the function. The function does
 
 ```bash
 export AWA_CALLBACK_HMAC_SECRET=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+export AWA_ADMIN_TOKEN="$(openssl rand -hex 32)"
 awa --database-url "$DATABASE_URL" serve --host 0.0.0.0 --port 3000
 ```
+
+`awa serve` also hosts the admin UI. On an address other than loopback it is read-only without an admin token, and a read-only server refuses callbacks. Callbacks themselves never need the admin token. To take callbacks from outside your network, run [`awa callbacks serve`](#deploying-callback-ingress-separately) instead, which has no admin routes.
 
 The secret must be 32 bytes encoded as 64 hex characters. When it is set, `awa serve` rejects callback requests that do not include a valid `X-Awa-Signature` header. When it is not set, signature verification is disabled, so the callback receiver must be protected by private networking or an authenticating proxy.
 

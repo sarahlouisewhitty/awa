@@ -938,12 +938,13 @@ If you're connecting to a read replica, increase `--cache-ttl` to reduce load. T
 
 `awa serve` disables mutation endpoints (retry, cancel, pause, drain) whenever the server is running in read-only mode. `/api/capabilities` reports `read_only: true` and the frontend shows the corresponding actions disabled, with the reason. Mutation requests against a read-only server return `503 Service Unavailable` with a clear error body.
 
-There are two ways to opt in:
+A server becomes read-only in three ways:
 
 | Mode | Trigger | When to use |
 | --- | --- | --- |
 | Auto-detect (default) | Server probes `current_setting('transaction_read_only')` on startup | Pointed at a read replica or a Postgres role without write grants |
 | Forced | `--read-only` flag or `AWA_READ_ONLY=1` env var | Writable DB but you want mutations off — incident read-outs, shared debugging instances, less-trusted public UI sessions |
+| Public address, no token | `--host` is not a loopback address, and neither `AWA_ADMIN_TOKEN` nor `--allow-open-admin` is set | Not a choice: it stops an unauthenticated admin surface. `/api/capabilities` reports `read_only_reason: "unauthenticated_public_bind"`. See [Deployable surfaces](security/deployable-surfaces.md#what-awa-serve-enforces) |
 
 ```bash
 # Auto-detect (current behaviour)

@@ -4,6 +4,40 @@ Notable changes between releases. Upgrade steps are in the guides: [0.6 to 0.7](
 
 ## [Unreleased]
 
+### Security
+
+- **A page on another website can no longer drive `awa serve`** (#343). The
+  admin API answered every origin with permissive CORS headers and checked
+  nothing, so any page open in an operator's browser could read jobs from, and
+  send retries, cancels, pauses and purges to, an `awa serve` the browser could
+  reach, including one on `127.0.0.1`. The server now sends no CORS headers and
+  answers `403` to a request that changes something when the browser says
+  another origin sent it. The UI and clients that aren't browsers are not
+  affected.
+- **`awa serve` on a public address is read-only until it has an admin token**
+  (#343). Bound to anything but a loopback address, with neither
+  `AWA_ADMIN_TOKEN` nor `--allow-open-admin`, it turns admin actions off, logs
+  a warning, and the UI says why. Callbacks to such a server are refused too:
+  set a token, or use `awa callbacks serve`. A loopback server is unchanged.
+
+### Added
+
+- **`awa serve` takes an admin token**: `--admin-token` or `AWA_ADMIN_TOKEN`
+  (#343). Every request except a callback must then carry it, as
+  `Authorization: Bearer <token>` or as the password a browser asks for.
+  `--allow-open-admin` keeps admin actions on without one, for a server behind
+  an authenticating proxy;
+  [Deployable surfaces](docs/security/deployable-surfaces.md#admin-ui) has an
+  oauth2-proxy example. In Rust, `awa_ui::router_with_access` takes an
+  `AdminAccess`.
+- **`awa serve` logs every admin request** under the `awa_ui::audit` target,
+  with its method, path, status and user name.
+- `/api/capabilities` reports `read_only_reason`.
+
+### Changed
+
+- `awa-ui` no longer depends on `tower-http`.
+
 ### Fixed
 
 - **Draining a queue no longer leaves behind a job that is coming due at that
