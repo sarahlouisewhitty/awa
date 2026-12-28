@@ -141,11 +141,12 @@ docker run --rm \
   --database-url "$DATABASE_URL" migrate
 ```
 
-Run the web UI:
+Run the web UI. Publish it on the host's loopback address only, and give it an admin token: in a container it listens on `0.0.0.0`, where it is read-only without one.
 
 ```bash
-docker run --rm -p 3000:3000 \
+docker run --rm -p 127.0.0.1:3000:3000 \
   -e DATABASE_URL="$DATABASE_URL" \
+  -e AWA_ADMIN_TOKEN="$AWA_ADMIN_TOKEN" \
   awa-cli \
   --database-url "$DATABASE_URL" serve --host 0.0.0.0 --port 3000
 ```
@@ -329,10 +330,11 @@ When not to bother: if every queue is claimed continuously, queues that mix prio
 `awa serve` binds to `127.0.0.1:3000` by default. In containers, set:
 
 ```bash
+export AWA_ADMIN_TOKEN="$(openssl rand -hex 32)"
 awa --database-url "$DATABASE_URL" serve --host 0.0.0.0 --port 3000
 ```
 
-The UI is read/write admin surface. Put it behind your normal authentication, network policy, and ingress controls.
+The UI is a read/write admin surface. On any address but loopback it turns admin actions off unless it has an admin token, or `--allow-open-admin` says a proxy in front of it authenticates every request. [Deployable surfaces](security/deployable-surfaces.md#admin-ui) has the rules, the token and an oauth2-proxy example. Keep network policy and ingress controls as well.
 
 For a UI pinned to a less-trusted network or shared with stakeholders who shouldn't trigger retries, cancels, or pauses, run with `--read-only` (or set `AWA_READ_ONLY=1`):
 

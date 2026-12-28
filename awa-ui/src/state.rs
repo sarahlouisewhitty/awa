@@ -47,6 +47,8 @@ pub struct AppState {
     /// Identity shown by the frontend; `Arc` keeps per-request state clones
     /// cheap.
     pub instance: std::sync::Arc<InstanceIdentity>,
+    /// Who may reach the admin API and the UI (#343).
+    pub access: std::sync::Arc<crate::access::AdminAccess>,
 }
 
 impl AppState {
@@ -65,7 +67,14 @@ impl AppState {
             poll_interval_ms,
             metrics: AwaMetrics::from_global(),
             instance: std::sync::Arc::new(InstanceIdentity::default()),
+            access: std::sync::Arc::new(crate::access::AdminAccess::default()),
         }
+    }
+
+    /// Set who may reach the admin API and the UI (#343).
+    pub fn with_access(mut self, access: crate::access::AdminAccess) -> Self {
+        self.access = std::sync::Arc::new(access);
+        self
     }
 
     /// Attach an operator-assigned instance identity (#437).
@@ -140,6 +149,10 @@ impl ReadOnlyMode {
 #[derive(Debug, Serialize)]
 pub struct Capabilities {
     pub read_only: bool,
+    /// Why the server is read-only, when the database isn't the reason.
+    /// `unauthenticated_public_bind`: it listens on a public address with
+    /// no admin token (#343).
+    pub read_only_reason: Option<&'static str>,
     /// Suggested polling interval in milliseconds. The server sets this
     /// higher for read-only replicas where data is inherently stale.
     pub poll_interval_ms: u64,

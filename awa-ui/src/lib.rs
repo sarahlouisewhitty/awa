@@ -1,3 +1,4 @@
+pub mod access;
 pub mod cache;
 pub mod callback_router;
 pub mod error;
@@ -6,6 +7,7 @@ pub mod handlers;
 pub mod pool;
 pub mod state;
 
+pub use access::{AdminAccess, EmptyAdminToken};
 pub use callback_router::{
     callback_router, CallbackAuth, CallbackReceiverConfig, CallbackRouterBuildError,
 };
@@ -18,7 +20,6 @@ use std::time::Duration;
 use axum::routing::{any, delete, get, patch, post};
 use axum::Router;
 use sqlx::PgPool;
-use tower_http::cors::CorsLayer;
 
 use crate::state::{AppState, InstanceIdentity, ReadOnlyMode};
 
@@ -82,9 +83,34 @@ pub async fn router_with_identity(
     read_only_mode: ReadOnlyMode,
     instance: InstanceIdentity,
 ) -> Result<Router, sqlx::Error> {
+    router_with_access(
+        pool,
+        cache_ttl,
+        callback_hmac_secret,
+        read_only_mode,
+        instance,
+        AdminAccess::default(),
+    )
+    .await
+}
+
+/// [`router_with_identity`] plus an [`AdminAccess`] (#343), which can require
+/// a token on every request except callbacks.
+///
+/// Every router refuses cross-origin requests that change something, and
+/// sends no CORS headers: the UI calls the API from its own origin.
+pub async fn router_with_access(
+    pool: PgPool,
+    cache_ttl: Duration,
+    callback_hmac_secret: Option<[u8; 32]>,
+    read_only_mode: ReadOnlyMode,
+    instance: InstanceIdentity,
+    access: AdminAccess,
+) -> Result<Router, sqlx::Error> {
     let read_only = read_only_mode.resolve(&pool).await?;
-    let state =
-        AppState::new(pool, read_only, cache_ttl, callback_hmac_secret).with_instance(instance);
+    let state = AppState::new(pool, read_only, cache_ttl, callback_hmac_secret)
+        .with_instance(instance)
+        .with_access(access);
     let api = Router::new()
         // Jobs
         .route("/jobs", get(handlers::jobs::list_jobs))
@@ -197,6 +223,9 @@ pub async fn router_with_identity(
         .route("/", any(frontend::static_handler))
         .route("/{*path}", any(frontend::static_handler))
         .fallback(frontend::static_handler)
-        .layer(CorsLayer::permissive())
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            access::guard,
+        ))
         .with_state(state))
 }

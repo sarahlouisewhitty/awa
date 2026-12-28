@@ -595,7 +595,9 @@ export function Shell() {
         <main id="content" tabIndex={-1} className="w-full px-4 py-6 outline-none sm:px-6 lg:px-8">
           {showReadOnlyBanner && (
             <div className="mb-6 rounded-lg border border-warning/40 bg-warning/10 px-4 py-3 text-sm text-warning-subtle-fg">
-              Connected to a read-only database. Dashboard queries work, but admin actions are disabled.
+              {capabilitiesQuery.data?.read_only_reason === "unauthenticated_public_bind"
+                ? "Admin actions are off because this server listens on a public address with no admin token. Set AWA_ADMIN_TOKEN, or pass --allow-open-admin if a proxy in front of it authenticates every request."
+                : "Connected to a read-only database. Dashboard queries work, but admin actions are disabled."}
             </div>
           )}
           <DimWhenUnreachable>

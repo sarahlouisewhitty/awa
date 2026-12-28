@@ -83,6 +83,10 @@ pub async fn get_capabilities(
 ) -> Result<Json<Capabilities>, ApiError> {
     Ok(Json(Capabilities {
         read_only: state.read_only,
+        read_only_reason: state
+            .read_only
+            .then(|| state.access.read_only_reason())
+            .flatten(),
         poll_interval_ms: state.poll_interval_ms,
         instance_name: state.instance.name.clone(),
         instance_color: state.instance.color.clone(),

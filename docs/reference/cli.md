@@ -31,4 +31,4 @@ awa --database-url "$DATABASE_URL" job dump 42
 awa --database-url "$DATABASE_URL" queue stats
 ```
 
-The web UI started by `awa serve` is read-only when PostgreSQL reports a read-only transaction or when the command receives `--read-only`.
+The web UI started by `awa serve` is read-only when PostgreSQL reports a read-only transaction, when the command receives `--read-only`, or when `--host` is not a loopback address and neither `--admin-token` (`AWA_ADMIN_TOKEN`) nor `--allow-open-admin` is given.

@@ -313,6 +313,11 @@ export interface PeerLink {
 
 export interface Capabilities {
   read_only: boolean;
+  /**
+   * Why the server is read-only, when the database isn't the reason.
+   * Absent from servers before 0.7.
+   */
+  read_only_reason?: "unauthenticated_public_bind" | null;
   /** Server-suggested polling interval in milliseconds. */
   poll_interval_ms: number;
   /** Operator-assigned name identifying this instance/database. */

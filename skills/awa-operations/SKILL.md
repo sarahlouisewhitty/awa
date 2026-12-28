@@ -552,10 +552,14 @@ over from 18; migrations across many queue-storage schemas need the room.
 
 ## Web Admin UI
 
-`awa serve` is a read/write admin console, not the worker runtime. It has **no
-built-in authentication** — treat it like a database admin console and restrict
-access with ingress policy, firewall, or private networking. It binds
-`127.0.0.1:3000` by default; set `--host 0.0.0.0` in containers.
+`awa serve` is a read/write admin console, not the worker runtime. Treat it like
+a database admin console and restrict access with ingress policy, firewall, or
+private networking. It binds `127.0.0.1:3000` by default; set `--host 0.0.0.0`
+in containers. From 0.7.0, on any address but loopback it is **read-only unless
+`AWA_ADMIN_TOKEN` is set** (sent as `Authorization: Bearer`, or as the password
+a browser asks for), or `--allow-open-admin` says a proxy in front
+authenticates every request. It refuses cross-origin requests that change
+something, and logs every admin request under the `awa_ui::audit` target.
 
 Run one `awa serve` per database (single-backend by design; `--peer` links are
 navigation only, no shared data plane). Use `--read-only` / `AWA_READ_ONLY=1`
