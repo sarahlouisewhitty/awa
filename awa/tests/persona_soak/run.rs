@@ -112,6 +112,19 @@ pub async fn run_soak(config: SoakConfig) -> Result<Arc<Shared>, String> {
         None
     };
 
+    // For measuring what the ledger's size costs: start with this many unused records.
+    if let Some(count) = std::env::var("AWA_SOAK_LEDGER_PREFILL")
+        .ok()
+        .and_then(|value| value.parse::<usize>().ok())
+        .filter(|count| *count > 0)
+    {
+        let filling = shared.clone();
+        tokio::task::spawn_blocking(move || filling.ledger.prefill(count))
+            .await
+            .map_err(|error| format!("ledger prefill: {error}"))?;
+        shared.note("run", format!("ledger prefilled with {count} unused records"));
+    }
+
     let terminal_observer = tokio::spawn(super::terminal_proof::run(
         shared.clone(),
         oracle_pool.clone(),

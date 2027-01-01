@@ -246,6 +246,31 @@ impl Ledger {
         marked
     }
 
+    /// Adds `count` records no job will ever use, under negative ids, spread evenly over
+    /// the shards. They are marked as removed by an operator, so every check passes them
+    /// by. For measuring what the size of the ledger itself costs a run.
+    pub fn prefill(&self, count: usize) {
+        for (index, shard) in self.shards.iter().enumerate() {
+            let share = count / SHARDS + usize::from(index < count % SHARDS);
+            let mut shard = shard.lock().expect("ledger");
+            shard.reserve(share);
+            for n in 0..share {
+                // Negative and congruent to `index` modulo SHARDS as u64.
+                let id = -(((n + 1) * SHARDS) as i64) + index as i64;
+                shard.insert(
+                    id,
+                    JobRecord::new(
+                        Persona::Mia,
+                        u32::MAX,
+                        0,
+                        expect::ANY_TERMINAL,
+                        flag::OPERATOR_REMOVED,
+                    ),
+                );
+            }
+        }
+    }
+
     pub fn get(&self, id: i64) -> Option<JobRecord> {
         self.shard(id).lock().expect("ledger").get(&id).cloned()
     }
@@ -294,6 +319,21 @@ impl Ledger {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn prefilled_records_land_in_their_own_shards() {
+        let ledger = Ledger::new();
+        ledger.prefill(1_000);
+        assert_eq!(ledger.len(), 1_000);
+        for (index, shard) in ledger.shards.iter().enumerate() {
+            let shard = shard.lock().expect("ledger");
+            assert!(shard.len() == 15 || shard.len() == 16, "shard {index}");
+            for id in shard.keys() {
+                assert!(*id < 0);
+                assert_eq!((*id as u64 % SHARDS as u64) as usize, index);
+            }
+        }
+    }
 
     #[test]
     fn only_a_live_attempt_leaves_a_second_start_without_an_excuse() {
